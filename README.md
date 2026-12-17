@@ -27,11 +27,11 @@ An `SC` is a collection of "Services". To add a service to an `SC`, use one of t
 - [`ServiceCollection::register_shared()`] takes a factory returning an `Arc`. It will call the factory only once, then `.clone()` the `Arc` every time the service is requested.
 
 ```rust
-use std::{sync::{Arc, Mutex}, path::PathBuf};
+use std::{sync::Arc, path::PathBuf};
 use minfac::ServiceCollection;
 
 #[derive(Default, Clone)]
-struct MyService(Arc<Mutex<PathBuf>>);
+struct MyService(PathBuf);
 
 fn register(c: &mut ServiceCollection) {
     c.register_instance(MyService::default());
@@ -47,22 +47,24 @@ fn register(c: &mut ServiceCollection) {
 }
 ```
 
-Note that service factories must not capture environment. This is to ensure all dependencies are explicity accessed through the DI, to check them.
+Note that service factories must not capture environment. This is to ensure that shared services are initialized with the correct dependencies [in provider factories](#provider-factories).
 
 ⚠️ The following will fail to compile:
 
 ```rust,compile_fail
-use std::{sync::{Arc, Mutex}, path::PathBuf};
+use std::path::PathBuf;
 use minfac::ServiceCollection;
 
 #[derive(Default, Clone)]
-struct MyService(Arc<Mutex<PathBuf>>);
+struct MyService(PathBuf);
 
 fn register(c: &mut ServiceCollection) {
-    let path = Arc::new(Mutex::new(PathBuf::try_from("./wobbling/help.html").unwrap()));
+    let path = PathBuf::try_from("./wobbling/help.html").unwrap();
     c.register(move || MyService(path));
 }
 ```
+
+See [the next section](#dependencies), or [aliases](#aliases) for alternatives.
 
 ## Dependencies
 
@@ -131,6 +133,38 @@ fn register(c: &mut ServiceCollection) {
     });
 }
 ```
+
+## Aliases
+
+`register` and `register_shared` can be followed by an `.alias(…)` to wrap the registered service, allowing you to access it under a different name.
+
+Suppose you have a public trait, define an implementation, want to use implementation-specific methods in some services, but want to keep the implementation private:
+
+```rust
+use std::{sync::Arc, path::PathBuf};
+use minfac::{ServiceCollection, Registered};
+
+#[derive(Default, Clone)]
+struct PrivateService(PathBuf);
+
+pub struct PublicService(pub Arc<dyn PublicServiceTrait>);
+pub trait PublicServiceTrait {}
+
+impl PublicServiceTrait for PrivateService {}
+
+fn register(c: &mut ServiceCollection) {
+    c.register_shared(|| {
+        Arc::new(PrivateService(PathBuf::try_from("./wobbling/help.html").unwrap()))
+    })
+    .alias(|private| PublicService(private as _));
+
+    c.with::<Registered<Arc<PrivateService>>>().register(|private| {
+        // Some other service that depends on PrivateService
+    });
+}
+```
+
+Users of this library can refer to `PublicService` and `PublicServiceTrait`, but not to `PrivateService`, while you can still use `Arc<PrivateService>` from within the library.
 
 ## Providers
 
